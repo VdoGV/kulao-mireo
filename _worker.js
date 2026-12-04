@@ -95,42 +95,62 @@ function toTrack(song) {
 }
 
 // ---------- 音频代理：裤佬端点 → 302 → CDN，透传 Range ----------
-async function resolveAudioUrl(songId, quality) {
+// 后端1：裤佬端点（原 JS 逻辑）——返回 302 Location 即音频直链
+async function resolveViaKulao(songId, quality) {
   const level = QUALITY_TO_LEVEL[quality] || 'standard';
   const upstream = `${KULAO_ENDPOINTS.wy}?id=${encodeURIComponent(songId)}&level=${encodeURIComponent(level)}&type=mp3`;
-
-  // 裤佬端点返回 302（Location 即音频直链），必须手动跟得以拿到直链。
-  // 上游偶发 502/空响应，做有限重试提升可用性。
-  let lastStatus = 0;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(`${upstream}${upstream.includes('?') ? '&' : '_'}_t=${Date.now()}`, {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(upstream, {
       headers: { 'User-Agent': UA, Referer: 'https://music.163.com/' },
       redirect: 'manual',
     });
-    lastStatus = res.status;
-
     const location = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && location) {
       let resolved = location;
       if (resolved.startsWith('//')) resolved = `https:${resolved}`;
       else if (resolved.startsWith('/')) resolved = `${KULAO_BASE}${resolved}`;
-      if (resolved.includes('/None') || resolved.endsWith('/None')) {
-        throw new Error('上游未找到可用音源（该歌曲可能已下架或无版权）');
-      }
+      if (resolved.includes('/None') || resolved.endsWith('/None')) return null;
       return resolved;
     }
-
-    // 有些部署直接返回 JSON { url: ... }
     const text = await res.text().catch(() => '');
     try {
       const j = JSON.parse(text);
       if (j && typeof j.url === 'string' && j.url.startsWith('http')) return j.url;
     } catch { /* 非 JSON */ }
-
-    if (res.ok || (res.status >= 300 && res.status < 400)) break;
-    await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+    if (res.ok || (res.status >= 300 && res.status < 400)) return null;
+    await new Promise((r) => setTimeout(r, 200 * (attempt + 1)));
   }
-  throw new Error(`上游未返回音频地址 (status=${lastStatus})`);
+  return null;
+}
+
+// 后端2：网易云官方 player/url 接口（兜底，免费歌曲可直连）
+async function resolveViaNetease(songId, quality) {
+  const brMap = { standard: 128000, exhigh: 320000, lossless: 999000, hires: 999000 };
+  const br = brMap[quality] || 128000;
+  const url = `https://music.163.com/api/song/enhance/player/url?ids=%5B${encodeURIComponent(songId)}%5D&br=${br}`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': UA, Referer: 'https://music.163.com/' },
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const item = data?.data?.[0];
+  if (item && typeof item.url === 'string' && item.url.startsWith('http')) {
+    return item.url.replace(/^http:/, 'https:');
+  }
+  return null;
+}
+
+// 解析音频直链：裤佬优先，失败回退网易云官方
+async function resolveAudioUrl(songId, quality) {
+  try {
+    const u = await resolveViaKulao(songId, quality);
+    if (u) return u;
+  } catch { /* 尝试兜底 */ }
+  try {
+    const u = await resolveViaNetease(songId, quality);
+    if (u) return u;
+  } catch { /* 兜底失败 */ }
+  throw new Error('上游未返回可用音频地址（该歌曲可能下架或无版权）');
 }
 
 async function proxyAudio(request, songId, quality) {
