@@ -254,7 +254,10 @@ export default {
       const quality = url.searchParams.get('quality') || 'standard';
       const level = QUALITY_TO_LEVEL[quality];
       if (!level) return err('quality_unsupported', `Unsupported quality "${quality}".`, 403);
-      const audioPath = `/v1/audio/${encodeURIComponent(trackId)}?quality=${encodeURIComponent(quality)}`;
+      const songId = trackId.slice(3);
+      // 让 Mireo 客户端直连裤佬解析端点并自行跟随 302 到 CDN。
+      // 音频流不再经过 Worker 出口，规避 Cloudflare Worker 访问国内解析端点返回 520 的限制。
+      const audioPath = `https://mcp.nianxinxz.com/share/ceshi/wy.php?id=${encodeURIComponent(songId)}&level=${encodeURIComponent(level)}&type=mp3`;
       return json({
         url: audioPath,
         quality,
