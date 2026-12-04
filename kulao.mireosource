@@ -1,0 +1,8 @@
+{
+  "schema": "mireo.source.v1",
+  "name": "裤佬SVIP音源",
+  "baseURL": "https://kulao-mireo-pages.<你的账号>.pages.dev",
+  "auth": {
+    "type": "none"
+  }
+}
